@@ -1,0 +1,88 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-plus-jakarta), ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-serif: var(--font-lora), Georgia, Cambria, "Times New Roman", serif;
+}
+
+:root {
+  --bg-cream: #fffbf7;
+  --bg-blush: #fdf0ec;
+  --bg-sage: #edf5ef;
+  --surface-card: #ffffff;
+  --border-soft: #f1e6dc;
+  --terracotta: #c46555;
+  --terracotta-dark: #ae5243;
+  --sage: #587d64;
+  --text-espresso: #2d2421;
+  --text-taupe: #6e5d57;
+}
+
+html {
+  background-color: var(--bg-cream);
+  color: var(--text-espresso);
+  -webkit-tap-highlight-color: transparent;
+  scroll-behavior: smooth;
+}
+
+body {
+  background: radial-gradient(
+      circle at 12% 0%,
+      rgba(253, 240, 236, 0.85) 0%,
+      rgba(255, 251, 247, 0) 46%
+    ),
+    radial-gradient(
+      circle at 92% 18%,
+      rgba(237, 245, 239, 0.7) 0%,
+      rgba(255, 251, 247, 0) 42%
+    ),
+    var(--bg-cream);
+  color: var(--text-espresso);
+  min-height: 100dvh;
+  overflow-x: hidden;
+  overscroll-behavior-y: none;
+}
+
+/* Cegah iOS Safari auto-zoom saat mengetik pada input/textarea */
+input,
+textarea,
+select {
+  font-size: 16px;
+}
+
+/* Animasi halus untuk transisi langkah dan kartu */
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes softPulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.animate-fade-slide {
+  animation: fadeSlideUp 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-soft-pulse {
+  animation: softPulse 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-slide,
+  .animate-soft-pulse {
+    animation: none;
+  }
+}

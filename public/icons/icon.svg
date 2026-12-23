@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#FFF7F0"/>
+  <circle cx="256" cy="256" r="196" fill="#FDF0EC"/>
+  <!-- Left botanical leaf (sage) -->
+  <path d="M254 248C252 178 206 138 158 144C158 196 192 246 254 248Z" fill="#587D64"/>
+  <!-- Right botanical leaf (soft sage) -->
+  <path d="M258 248C262 170 314 128 362 138C360 194 322 246 258 248Z" fill="#7CA086"/>
+  <!-- Warm terracotta bowl -->
+  <path d="M128 258H384C384 330 330 378 256 378C182 378 128 330 128 258Z" fill="#C46555"/>
+  <!-- Bowl rim accent -->
+  <rect x="120" y="246" width="272" height="22" rx="11" fill="#D57A6B"/>
+  <!-- Bowl base -->
+  <rect x="204" y="374" width="104" height="18" rx="9" fill="#A95041"/>
+</svg>
