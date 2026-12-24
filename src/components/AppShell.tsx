@@ -36,7 +36,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 NourishFlow
               </span>
               <span className="mt-0.5 text-[11px] font-medium leading-none text-[#7A6A64]">
-                Nyaman di tubuhmu hari ini
+                Kenali kebutuhan tubuhmu
               </span>
             </div>
           </Link>

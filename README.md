@@ -43,7 +43,7 @@ Aplikasi web **PWA mobile-first** berbahasa Indonesia untuk membantu perempuan m
 3. Framework preset akan terdeteksi otomatis sebagai **Next.js**.
 4. _(Opsional)_ Di bagian **Environment Variables**, tambahkan:
    - `GEMINI_API_KEY` = API key Google Gemini kamu _(jangan gunakan prefix `NEXT_PUBLIC_`)\_
-   - `GEMINI_MODEL` = `gemini-2.5-flash` _(opsional)_
+   - `GEMINI_MODEL` = `gemini-3.5-flash-lite` _(opsional)_
 5. Klik **Deploy**. Setelah live dengan HTTPS, aplikasi siap dipasang ke Home Screen iPhone (Safari → Bagikan → _Tambah ke Layar Utama_) maupun Android (Chrome → _Install App_).
 
 ---

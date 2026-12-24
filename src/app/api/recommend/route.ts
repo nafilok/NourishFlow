@@ -19,7 +19,8 @@ import type {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const GEMINI_TIMEOUT_MS = 10000;
+const GEMINI_TIMEOUT_MS = 15000;
+const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 function getClientIp(request: NextRequest): string {
   const forwarded = request.headers.get("x-forwarded-for");
@@ -205,12 +206,97 @@ function parseAndValidateGeminiResponse(rawText: string): RecommendResponse | nu
   }
 }
 
+async function callGeminiModel(
+  ai: GoogleGenAI,
+  model: string,
+  userPrompt: string,
+  systemInstruction: string
+): Promise<RecommendResponse | null> {
+  const requestPromise = ai.models.generateContent({
+    model,
+    contents: userPrompt,
+    config: {
+      systemInstruction,
+      temperature: 0.7,
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: Type.OBJECT,
+        required: ["empathyNote", "focusNutrients", "recommendations"],
+        properties: {
+          empathyNote: {
+            type: Type.STRING,
+            description:
+              "1-2 kalimat hangat dan empatik berbahasa Indonesia yang merangkum kebutuhan tubuh pengguna hari ini.",
+          },
+          focusNutrients: {
+            type: Type.ARRAY,
+            description:
+              "2-3 nama nutrisi atau fokus utama (mis. Zat Besi, Magnesium, Kuah Hangat).",
+            items: { type: Type.STRING },
+          },
+          recommendations: {
+            type: Type.ARRAY,
+            description: "Tepat 3 rekomendasi makanan yang beragam dan mudah ditemukan.",
+            items: {
+              type: Type.OBJECT,
+              required: [
+                "name",
+                "reason",
+                "nutritionHighlight",
+                "servingTip",
+                "mapsQuery",
+              ],
+              properties: {
+                name: {
+                  type: Type.STRING,
+                  description: "Nama menu makanan yang realistis dan mudah dicari.",
+                },
+                reason: {
+                  type: Type.STRING,
+                  description:
+                    "Alasan empatik dan singkat (1-2 kalimat) kenapa menu ini cocok dengan kondisi user.",
+                },
+                nutritionHighlight: {
+                  type: Type.STRING,
+                  description:
+                    "1-2 nutrisi kunci yang membantu (contoh: Zat Besi & Magnesium).",
+                },
+                servingTip: {
+                  type: Type.STRING,
+                  description:
+                    "Saran penyajian atau pendamping praktis (contoh: pilih kuah bening, kurangi sambal).",
+                },
+                mapsQuery: {
+                  type: Type.STRING,
+                  description:
+                    "Kata kunci bersih 2-4 kata untuk pencarian Google Maps (contoh: soto ayam).",
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+
+  const timeoutPromise = new Promise<null>((resolve) => {
+    setTimeout(() => resolve(null), GEMINI_TIMEOUT_MS);
+  });
+
+  const response = await Promise.race([requestPromise, timeoutPromise]);
+  if (!response || typeof response.text !== "string") {
+    return null;
+  }
+
+  return parseAndValidateGeminiResponse(response.text);
+}
+
 async function fetchGeminiRecommendations(
   input: CheckInInput,
   apiKey: string
 ): Promise<RecommendResponse | null> {
   const ai = new GoogleGenAI({ apiKey });
-  const model = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+  const configuredModel = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
 
   const phaseText =
     input.cyclePhase === "lewati"
@@ -249,81 +335,28 @@ async function fetchGeminiRecommendations(
     "6. Kembalikan hanya JSON valid sesuai skema yang ditentukan.",
   ].join("\n");
 
-  const requestPromise = ai.models.generateContent({
-    model,
-    contents: userPrompt,
-    config: {
-      systemInstruction,
-      temperature: 0.7,
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: Type.OBJECT,
-        required: ["empathyNote", "focusNutrients", "recommendations"],
-        properties: {
-          empathyNote: {
-            type: Type.STRING,
-            description:
-              "1-2 kalimat hangat dan empatik berbahasa Indonesia yang merangkum kebutuhan tubuh pengguna hari ini.",
-          },
-          focusNutrients: {
-            type: Type.ARRAY,
-            description: "2-3 nama nutrisi atau fokus utama (mis. Zat Besi, Magnesium, Kuah Hangat).",
-            items: { type: Type.STRING },
-          },
-          recommendations: {
-            type: Type.ARRAY,
-            description: "Tepat 3 rekomendasi makanan yang beragam dan mudah ditemukan.",
-            items: {
-              type: Type.OBJECT,
-              required: [
-                "name",
-                "reason",
-                "nutritionHighlight",
-                "servingTip",
-                "mapsQuery",
-              ],
-              properties: {
-                name: {
-                  type: Type.STRING,
-                  description: "Nama menu makanan yang realistis dan mudah dicari.",
-                },
-                reason: {
-                  type: Type.STRING,
-                  description:
-                    "Alasan empatik dan singkat (1-2 kalimat) kenapa menu ini cocok dengan kondisi user.",
-                },
-                nutritionHighlight: {
-                  type: Type.STRING,
-                  description: "1-2 nutrisi kunci yang membantu (contoh: Zat Besi & Magnesium).",
-                },
-                servingTip: {
-                  type: Type.STRING,
-                  description:
-                    "Saran penyajian atau pendamping praktis (contoh: pilih kuah bening, kurangi sambal).",
-                },
-                mapsQuery: {
-                  type: Type.STRING,
-                  description:
-                    "Kata kunci bersih 2-4 kata untuk pencarian Google Maps (contoh: soto ayam).",
-                },
-              },
-            },
-          },
-        },
-      },
-    },
-  });
-
-  const timeoutPromise = new Promise<null>((resolve) => {
-    setTimeout(() => resolve(null), GEMINI_TIMEOUT_MS);
-  });
-
-  const response = await Promise.race([requestPromise, timeoutPromise]);
-  if (!response || typeof response.text !== "string") {
-    return null;
+  try {
+    const primary = await callGeminiModel(
+      ai,
+      configuredModel,
+      userPrompt,
+      systemInstruction
+    );
+    if (primary) return primary;
+  } catch (err) {
+    // Jika model yang dikonfigurasi deprecated/404, coba otomatis ke model default terbaru
+    if (configuredModel !== DEFAULT_GEMINI_MODEL) {
+      return await callGeminiModel(
+        ai,
+        DEFAULT_GEMINI_MODEL,
+        userPrompt,
+        systemInstruction
+      );
+    }
+    throw err;
   }
 
-  return parseAndValidateGeminiResponse(response.text);
+  return null;
 }
 
 export async function POST(request: NextRequest) {
