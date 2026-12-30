@@ -23,6 +23,10 @@ import {
   markModelWorking,
   parseRetryAfterMs,
 } from "@/lib/geminiHealth";
+import {
+  resolveLocationAndNearbyPlaces,
+  type NearbyRealPlace,
+} from "@/lib/nearbyPlaces";
 import { checkRateLimit } from "@/lib/rateLimit";
 import type {
   AdaptiveContext,
@@ -452,7 +456,119 @@ function extractGroundingSources(response: unknown): GroundingSource[] {
   return sources;
 }
 
-function buildPrompts(input: CheckInInput): {
+interface LocationEnrichment {
+  resolvedArea: string;
+  city: string;
+  nearbyPlaces: NearbyRealPlace[];
+}
+
+function normalizePlaceNameForMatch(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9\s]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function findMatchingNearbyPlace(
+  candidateName: string,
+  nearbyPlaces: NearbyRealPlace[]
+): NearbyRealPlace | null {
+  const normCandidate = normalizePlaceNameForMatch(candidateName);
+  if (normCandidate.length < 3) return null;
+
+  // 1. Cocok exact setelah normalisasi
+  for (const place of nearbyPlaces) {
+    if (normalizePlaceNameForMatch(place.name) === normCandidate) {
+      return place;
+    }
+  }
+
+  // 2. Cocok substring kuat (mis. AI menambahkan sedikit kata lokasi di belakang nama asli)
+  for (const place of nearbyPlaces) {
+    const normPlace = normalizePlaceNameForMatch(place.name);
+    if (
+      normPlace.length >= 4 &&
+      (normCandidate.includes(normPlace) || normPlace.includes(normCandidate))
+    ) {
+      return place;
+    }
+  }
+
+  return null;
+}
+
+function verifyAndEnrichRecommendations(
+  response: RecommendResponse,
+  locationData: LocationEnrichment
+): RecommendResponse {
+  const { resolvedArea, city, nearbyPlaces } = locationData;
+  const areaAnchor = city || resolvedArea;
+
+  const verifiedRecs = response.recommendations.map((rec): FoodRecommendation => {
+    // Jika kita punya daftar tempat makan nyata di sekitar koordinat user,
+    // verifikasi ketat agar TIDAK ADA restoran halusinasi atau dari kota lain!
+    if (nearbyPlaces.length > 0) {
+      if (rec.placeName) {
+        const matched = findMatchingNearbyPlace(rec.placeName, nearbyPlaces);
+        if (matched) {
+          return {
+            ...rec,
+            placeName: matched.name,
+            placeAddress: matched.address || resolvedArea || undefined,
+            distanceKm: matched.distanceKm,
+            placeVerified: true,
+            mapsQuery: areaAnchor
+              ? `${matched.name} ${areaAnchor}`
+              : matched.name,
+          };
+        }
+
+        // Nama tempat yang dikembalikan AI tidak ada di daftar tempat nyata sekitar lokasi user:
+        // kosongkan placeName agar tidak menampilkan tempat halusinasi / luar kota.
+        return {
+          ...rec,
+          placeName: undefined,
+          placeAddress: undefined,
+          distanceKm: undefined,
+          placeVerified: false,
+        };
+      }
+      return {
+        ...rec,
+        placeVerified: false,
+      };
+    }
+
+    // Jika daftar OSM kosong dan tidak ada grounding live, jangan izinkan AI mengarang nama warung acak
+    if (!response.grounded && rec.placeName) {
+      return {
+        ...rec,
+        placeName: undefined,
+        placeVerified: false,
+      };
+    }
+
+    return rec;
+  });
+
+  return {
+    ...response,
+    resolvedArea: resolvedArea || undefined,
+    nearbyPlacesCount: nearbyPlaces.length,
+    recommendations: verifiedRecs as [
+      FoodRecommendation,
+      FoodRecommendation,
+      FoodRecommendation,
+    ],
+  };
+}
+
+function buildPrompts(
+  input: CheckInInput,
+  locationData: LocationEnrichment
+): {
   userPrompt: string;
   systemInstruction: string;
 } {
@@ -477,11 +593,15 @@ function buildPrompts(input: CheckInInput): {
     (s) => s.daysAgo >= cooldownDays
   );
 
-  const locationContext = input.locationText
-    ? input.locationText
+  const locationContext = locationData.resolvedArea
+    ? `${locationData.resolvedArea}${
+        input.coordinates
+          ? ` (koordinat GPS: ${input.coordinates.lat}, ${input.coordinates.lng})`
+          : ""
+      }`
     : input.coordinates
-      ? `Koordinat sekitar (${input.coordinates.lat}, ${input.coordinates.lng}), Indonesia`
-      : "Indonesia (Jabodetabek / kota besar Indonesia)";
+      ? `Koordinat GPS (${input.coordinates.lat}, ${input.coordinates.lng}), Indonesia`
+      : "Indonesia (lokasi belum diisi pengguna)";
 
   const contextLines: string[] = [
     `Kondisi pengguna saat ini:`,
@@ -502,8 +622,27 @@ function buildPrompts(input: CheckInInput): {
     `- Mood & gejala fisik (termasuk yang ditulis sendiri oleh pengguna): ${symptomsText}`,
     `- Alergi / pantangan (WAJIB DIHINDARI): ${allergiesText}`,
     `- Catatan tambahan hari ini: ${input.customInput || "Tidak ada catatan tambahan"}`,
-    `- Lokasi/Area pengguna: ${locationContext}`
+    `- Lokasi/Area pengguna SAAT INI: ${locationContext}`
   );
+
+  if (locationData.nearbyPlaces.length > 0) {
+    contextLines.push(
+      ``,
+      `Daftar TEMPAT MAKAN NYATA di sekitar lokasi pengguna (radius ~3 km dari data peta OpenStreetMap, urut dari terdekat):`
+    );
+    locationData.nearbyPlaces.slice(0, 32).forEach((place, idx) => {
+      const details = [
+        place.category,
+        place.cuisine ? `masakan: ${place.cuisine}` : "",
+        place.address ? place.address : "",
+        `~${place.distanceKm} km`,
+        place.parkingHint || "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      contextLines.push(`${idx + 1}. ${place.name} (${details})`);
+    });
+  }
 
   if (adaptive) {
     contextLines.push(``, `Memori Adaptif Pengguna (gunakan agar rekomendasi personal & tidak membosankan):`);
@@ -541,8 +680,11 @@ function buildPrompts(input: CheckInInput): {
   contextLines.push(
     ``,
     `Tugas:`,
-    `Berikan TEPAT 3 rekomendasi makanan berbeda yang realistis dan cocok untuk kondisi pengguna saat ini.`,
-    `Sertakan juga estimasi "priceRange" per porsi/orang yang realistis di Indonesia, serta kondisi parkiran mobil di "carParkingStatus" dan "carParkingNote". Jika kamu mengenal nama restoran/kafe/brand populer yang nyata di area pengguna untuk menu tersebut, boleh cantumkan di "placeName"; jika tidak yakin dengan nama tempat spesifik, kosongkan "placeName" ("") agar tetap akurat dan tidak mengarang nama restoran.`
+    `Berikan TEPAT 3 rekomendasi makanan berbeda yang realistis dan cocok dengan kondisi, gejala, serta area lokasi pengguna (${locationData.resolvedArea || "Indonesia"}).`,
+    locationData.nearbyPlaces.length > 0
+      ? `PENTING UNTUK NAMA TEMPAT (placeName): Prioritaskan memilih menu yang bisa dibeli di tempat makan NYATA dari daftar di atas dan tulis nama tempatnya PERSIS seperti di daftar pada field "placeName". Jika ada menu terbaik yang tempatnya tidak ada di daftar, WAJIB kosongkan "placeName" (""). DILARANG KERAS mengarang nama tempat makan atau menyebut tempat dari kota lain!`
+      : `PENTING UNTUK NAMA TEMPAT (placeName): Karena daftar tempat peta belum tersedia, WAJIB kosongkan "placeName" ("") — JANGAN mengarang nama warung/restoran fiktif atau tempat di kota lain. Fokus rekomendasikan nama menu spesifik yang mudah ditemukan di sekitar ${locationData.resolvedArea || "area pengguna"}.`,
+    `Sertakan juga estimasi "priceRange" per porsi/orang yang realistis di area tersebut, serta kondisi parkiran mobil yang masuk akal pada "carParkingStatus" dan "carParkingNote".`
   );
 
   const systemInstruction = [
@@ -552,10 +694,11 @@ function buildPrompts(input: CheckInInput): {
     "2. Rekomendasi bersifat edukatif untuk kenyamanan harian; JANGAN pernah memberi diagnosis medis atau menyarankan obat/suplemen dosis klinis.",
     "3. Hormati secara KETAT seluruh alergi, pantangan, preferensi tidak pedas, diet vegetarian, budget, serta gejala yang ditulis sendiri oleh pengguna.",
     "4. Hormati memori adaptif: hindari menu yang baru dipilih dalam masa jeda anti-bosan dan hindari daftar menu yang sudah ditampilkan sebelumnya.",
-    "5. Berikan TEPAT 3 rekomendasi beragam (boleh perpaduan kuliner Nusantara, Asia/Jepang/Korea, maupun Western/cafe sesuai selera & budget).",
-    "6. Sertakan info praktis di setiap kartu: `placeName` (spesifik jika ketemu tempat makan nyata di area pengguna, atau string kosong `\"\"` jika umum), `priceRange` (mis. \"Rp25.000 – Rp45.000 / porsi\"), `carParkingStatus` (harus salah satu dari: \"ramah_mobil\", \"terbatas\", \"kurang_ramah\", \"perlu_cek\"), dan `carParkingNote` (1 kalimat ringkas kondisi parkir mobil).",
-    "7. Field `mapsQuery`: jika `placeName` terisi, isi dengan nama tempat tersebut + area singkat agar akurat di Google Maps; jika kosong, isi kata kunci menu bersih 2-4 kata tanpa kata 'terdekat'.",
-    "8. Kembalikan HANYA objek JSON valid tanpa narasi tambahan di luar JSON.",
+    "5. Berikan TEPAT 3 rekomendasi beragam sesuai kondisi & lokasi pengguna.",
+    "6. ANTI-HALUSINASI TEMPAT MAKAN: Field `placeName` HANYA BOLEH diisi dengan nama tempat persis dari 'Daftar TEMPAT MAKAN NYATA di sekitar lokasi pengguna' yang cocok dengan menunya. Jika tidak ada yang cocok di daftar atau daftar kosong, WAJIB isi `placeName` dengan string kosong `\"\"`. JANGAN PERNAH mengarang nama restoran/depot/warung atau menyebut restoran di kota lain!",
+    "7. Sertakan info praktis di setiap kartu: `priceRange` (mis. \"Rp25.000 – Rp45.000 / porsi\"), `carParkingStatus` (harus salah satu dari: \"ramah_mobil\", \"terbatas\", \"kurang_ramah\", \"perlu_cek\"), dan `carParkingNote` (1 kalimat ringkas kondisi parkir mobil).",
+    "8. Field `mapsQuery`: jika `placeName` terisi, isi dengan nama tempat tersebut; jika kosong, isi kata kunci menu bersih 2-4 kata (contoh: 'soto ayam bening', 'nasi tim ayam') tanpa kata 'terdekat'.",
+    "9. Kembalikan HANYA objek JSON valid tanpa narasi tambahan di luar JSON.",
   ].join("\n");
 
   return {
@@ -707,11 +850,12 @@ interface GeminiAttemptOutcome {
 
 async function fetchGeminiRecommendations(
   input: CheckInInput,
-  apiKey: string
+  apiKey: string,
+  locationData: LocationEnrichment
 ): Promise<GeminiAttemptOutcome> {
   const ai = new GoogleGenAI({ apiKey });
   const candidateModels = getCandidateModels();
-  const { userPrompt, systemInstruction } = buildPrompts(input);
+  const { userPrompt, systemInstruction } = buildPrompts(input, locationData);
 
   // Google Search Grounding di-hold secara default (hanya aktif jika GEMINI_ENABLE_GROUNDING=true)
   // agar hemat kuota Free Tier Google AI Studio dan Generative AI Structured Output selalu stabil.
@@ -742,7 +886,10 @@ async function fetchGeminiRecommendations(
         const grounded = await callGroundedGemini(ai, model, userPrompt, systemInstruction);
         if (grounded) {
           markModelWorking(model);
-          return { result: grounded, quotaExceeded: false };
+          return {
+            result: verifyAndEnrichRecommendations(grounded, locationData),
+            quotaExceeded: false,
+          };
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -774,7 +921,10 @@ async function fetchGeminiRecommendations(
       const structured = await callStructuredGemini(ai, model, userPrompt, systemInstruction);
       if (structured) {
         markModelWorking(model);
-        return { result: structured, quotaExceeded: false };
+        return {
+          result: verifyAndEnrichRecommendations(structured, locationData),
+          quotaExceeded: false,
+        };
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -836,11 +986,18 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // Selesaikan nama area/kota dari koordinat GPS & cari tempat makan nyata di sekitarnya (OpenStreetMap gratis)
+  const locationData = await resolveLocationAndNearbyPlaces(
+    validatedInput.locationText,
+    validatedInput.coordinates
+  );
+
   // Cek rate limit ringan di sisi server (fallback lokal agar UX tidak putus)
   const clientIp = getClientIp(request);
   const rate = checkRateLimit(clientIp);
   if (!rate.allowed) {
     const fallback = generateLocalRecommendations(validatedInput, "rate_limited");
+    fallback.resolvedArea = locationData.resolvedArea || undefined;
     fallback.fallbackMessage =
       "Batas permintaan lokal tercapai (15 permintaan/10 menit). Sementara menggunakan Mode Cepat offline.";
     return NextResponse.json(fallback, {
@@ -855,6 +1012,7 @@ export async function POST(request: NextRequest) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     const fallback = generateLocalRecommendations(validatedInput, "no_api_key");
+    fallback.resolvedArea = locationData.resolvedArea || undefined;
     fallback.fallbackMessage =
       "GEMINI_API_KEY belum diatur di server. Menggunakan katalog Mode Cepat lokal.";
     return NextResponse.json(fallback, {
@@ -867,7 +1025,11 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const outcome = await fetchGeminiRecommendations(validatedInput, apiKey);
+    const outcome = await fetchGeminiRecommendations(
+      validatedInput,
+      apiKey,
+      locationData
+    );
     if (outcome.result) {
       return NextResponse.json(outcome.result, {
         status: 200,
@@ -880,6 +1042,7 @@ export async function POST(request: NextRequest) {
 
     const reason = outcome.quotaExceeded ? "quota_exceeded" : "ai_unavailable";
     const fallback = generateLocalRecommendations(validatedInput, reason);
+    fallback.resolvedArea = locationData.resolvedArea || undefined;
     fallback.fallbackMessage = outcome.errorDetail;
     return NextResponse.json(fallback, {
       status: 200,
@@ -896,6 +1059,7 @@ export async function POST(request: NextRequest) {
   }
 
   const fallback = generateLocalRecommendations(validatedInput, "ai_unavailable");
+  fallback.resolvedArea = locationData.resolvedArea || undefined;
   fallback.fallbackMessage =
     "Gemini API belum merespons saat ini. Sementara menampilkan hasil Mode Cepat lokal.";
   return NextResponse.json(fallback, {

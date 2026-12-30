@@ -5,6 +5,7 @@ import {
   ExternalLink,
   Globe,
   Loader2,
+  MapPin,
   PlusCircle,
   RotateCcw,
   Sparkles,
@@ -57,6 +58,7 @@ export function RecommendationResults({
 }: RecommendationResultsProps) {
   const isOfflineMode = result.source === "fallback";
   const isGroundedAi = !isOfflineMode && Boolean(result.grounded);
+  const effectiveLocation = result.resolvedArea || input.locationText;
 
   // Hitung berapa banyak dari 3 rekomendasi teratas yang pernah dipilih < cooldownDays lalu (di luar hari ini)
   const topInCooldownCount = result.recommendations.filter((food) => {
@@ -169,6 +171,12 @@ export function RecommendationResults({
               +{input.symptoms.length - 4} lainnya
             </span>
           )}
+          {effectiveLocation && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-[#D8E7DC] bg-[#EDF5EF]/75 px-2.5 py-1 font-medium text-[#3F634A]">
+              <MapPin className="h-3 w-3 shrink-0" aria-hidden="true" />
+              {effectiveLocation}
+            </span>
+          )}
         </div>
       </div>
 
@@ -204,7 +212,7 @@ export function RecommendationResults({
             food={food}
             index={idx}
             badgePrefix="Rekomendasi Teratas"
-            locationText={input.locationText}
+            locationText={effectiveLocation}
             isFavorite={isFoodFavorited(food.name, favorites)}
             lastSelection={findLastMealSelection(food.name, selections)}
             cooldownDays={cooldownDays}
@@ -231,7 +239,7 @@ export function RecommendationResults({
               food={food}
               index={idx}
               badgePrefix={`Alternatif ${batchIdx + 1}`}
-              locationText={input.locationText}
+              locationText={batch.resolvedArea || effectiveLocation}
               isFavorite={isFoodFavorited(food.name, favorites)}
               lastSelection={findLastMealSelection(food.name, selections)}
               cooldownDays={cooldownDays}

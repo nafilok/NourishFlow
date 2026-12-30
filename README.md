@@ -20,9 +20,10 @@ NourishFlow menyediakan **pilihan profil di awal** antara **Mode Umum (Semua Gen
   - Belajar secara adaptif dari **riwayat prompt**, **menu favorit**, dan tombol **"Pilih Menu Ini"** pada setiap kartu rekomendasi.
   - Melacak berapa hari lalu suatu makanan terakhir dipilih dan otomatis menghindarinya dari rekomendasi utama selama masa jeda (default **14 hari / 2 minggu**, dapat diubah ke **7, 14, atau 30 hari** di halaman Riwayat).
   - Menampilkan keterangan jelas pada kartu apabila menu pernah dipilih beberapa hari sebelumnya, serta tombol **"Tampilkan 3 Alternatif Lainnya"** untuk memunculkan variasi menu segar jika pilihan teratas baru saja dimakan.
-- **Info Tempat, Range Harga & Parkir Mobil Friendly**:
-  - Setiap kartu dari 3 rekomendasi teratas menampilkan **estimasi range harga** dan **kondisi parkir mobil** (*Ramah Mobil, Parkir Terbatas, Kurang Ramah Mobil*), serta nama tempat makan populer jika tersedia.
-  - Secara default menggunakan **Gemini Generative AI (Structured JSON Output)** secara langsung agar respons cepat, akurat, dan hemat kuota Free Tier Google AI Studio (fitur **Google Search Grounding** tetap tersedia secara opsional melalui `GEMINI_ENABLE_GROUNDING=true` bila memiliki kuota lebih besar). Tetap dilengkapi fallback katalog lokal 40+ menu saat offline.
+- **Integrasi Lokasi Nyata, Range Harga & Parkir Mobil Friendly**:
+  - Koordinat GPS (*Lokasiku*) maupun area manual otomatis diterjemahkan ke nama kecamatan/kota (via **OpenStreetMap Nominatim**) dan dipadukan dengan daftar tempat makan nyata dalam radius ~3 km (via **Overpass API**, gratis tanpa API Key).
+  - Hasil Gemini AI diverifikasi ketat terhadap daftar tempat nyata sekitar lokasi pengguna agar tidak mengarang restoran atau merekomendasikan tempat di kota lain, lengkap dengan jarak (`~km`), alamat singkat, estimasi **range harga**, dan **kondisi parkir mobil** (*Ramah Mobil, Parkir Terbatas, Kurang Ramah Mobil*).
+  - Secara default menggunakan **Gemini Generative AI (Structured JSON Output)** secara langsung agar respons cepat dan hemat kuota Free Tier Google AI Studio (fitur **Google Search Grounding** tetap tersedia opsional via `GEMINI_ENABLE_GROUNDING=true`). Tetap dilengkapi fallback katalog lokal 40+ menu saat offline.
 - **Indikator Status Real-Time (AI Ready vs Offline) + Kontrol API**:
   - Menampilkan status koneksi dan kesiapan API secara langsung (*AI Ready*, *Mode Offline*, *AI Nonaktif*, atau *API Belum Siap*) sebelum pengguna mengisi prompt.
   - Dilengkapi endpoint `GET /api/status` (`?probe=1`), tombol **Refresh API** untuk cek ulang koneksi server Gemini, dan saklar **Nyalakan / Matikan AI** untuk beralih cepat antara mode AI dan Mode Cepat lokal.

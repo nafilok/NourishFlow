@@ -75,6 +75,9 @@ export interface FoodRecommendation {
   servingTip: string;
   mapsQuery: string;
   placeName?: string;
+  placeAddress?: string;
+  distanceKm?: number;
+  placeVerified?: boolean;
   priceRange: string;
   carParkingStatus: CarParkingStatus;
   carParkingNote: string;
@@ -101,6 +104,8 @@ export interface RecommendResponse {
   fallbackReason: FallbackReason;
   fallbackMessage?: string;
   modelUsed?: string;
+  resolvedArea?: string;
+  nearbyPlacesCount?: number;
   grounded?: boolean;
   groundingSources?: GroundingSource[];
   empathyNote: string;

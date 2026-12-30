@@ -351,6 +351,15 @@ export default function HomePage() {
     }
 
     const recommendationResult = await requestRecommendations(enrichedInput);
+    const resolvedLocationText =
+      recommendationResult.resolvedArea?.trim() || input.locationText;
+
+    if (resolvedLocationText && resolvedLocationText !== enrichedInput.locationText) {
+      setLastInput({
+        ...enrichedInput,
+        locationText: resolvedLocationText,
+      });
+    }
 
     // Simpan ke riwayat localStorage
     const record: CheckInRecord = {
@@ -365,7 +374,7 @@ export default function HomePage() {
         customSymptoms: input.customSymptoms,
         customInput: input.customInput,
         allergies: input.allergies,
-        locationText: input.locationText,
+        locationText: resolvedLocationText,
       },
       result: recommendationResult,
     };

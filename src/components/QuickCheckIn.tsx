@@ -60,6 +60,7 @@ export function QuickCheckIn({
     preferences.defaultLocationText || ""
   );
   const [coordinates, setCoordinates] = useState<Coordinates | null>(null);
+  const [detectedAreaLabel, setDetectedAreaLabel] = useState<string>("");
   const [geoStatus, setGeoStatus] = useState<
     "idle" | "loading" | "ready" | "denied" | "unsupported"
   >("idle");
@@ -145,11 +146,30 @@ export function QuickCheckIn({
 
     setGeoStatus("loading");
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setCoordinates({
+      async (pos) => {
+        const coords = {
           lat: Number(pos.coords.latitude.toFixed(5)),
           lng: Number(pos.coords.longitude.toFixed(5)),
-        });
+        };
+        setCoordinates(coords);
+
+        try {
+          const res = await fetch(
+            `/api/location?lat=${encodeURIComponent(coords.lat)}&lng=${encodeURIComponent(coords.lng)}`,
+            { cache: "no-store" }
+          );
+          if (res.ok) {
+            const data = (await res.json()) as { areaLabel?: string };
+            if (data.areaLabel?.trim()) {
+              const cleanArea = data.areaLabel.trim();
+              setDetectedAreaLabel(cleanArea);
+              setLocationText(cleanArea);
+            }
+          }
+        } catch {
+          // Tetap simpan koordinat walau reverse geocode client gagal; server akan mencobanya lagi
+        }
+
         setGeoStatus("ready");
       },
       () => {
@@ -657,7 +677,11 @@ export function QuickCheckIn({
 
             {geoStatus === "ready" && coordinates && (
               <p className="text-[11px] text-[#466B52]">
-                ✓ Lokasi perangkat aktif ({coordinates.lat}, {coordinates.lng}).
+                ✓ Lokasi terdeteksi:{" "}
+                <strong>
+                  {detectedAreaLabel || `${coordinates.lat}, ${coordinates.lng}`}
+                </strong>
+                . AI akan mencari tempat makan nyata di sekitar areamu.
               </p>
             )}
             {geoStatus === "denied" && (

@@ -81,10 +81,22 @@ export function FoodCard({
             {food.name}
           </h3>
           {food.placeName && (
-            <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-[#466B52]">
-              <Store className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>Rekomendasi tempat: {food.placeName}</span>
-            </p>
+            <div className="mt-1.5 space-y-0.5">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-[#466B52]">
+                <Store className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{food.placeName}</span>
+                {food.placeVerified && (
+                  <span className="rounded-full border border-[#CBE0D1] bg-[#EDF5EF] px-2 py-0.5 text-[10px] font-semibold text-[#3F634A]">
+                    {food.distanceKm !== undefined
+                      ? `~${food.distanceKm} km dari kamu`
+                      : "Ada di sekitarmu"}
+                  </span>
+                )}
+              </div>
+              {food.placeAddress && (
+                <p className="text-[11px] text-[#7A6A64]">{food.placeAddress}</p>
+              )}
+            </div>
           )}
         </div>
 
