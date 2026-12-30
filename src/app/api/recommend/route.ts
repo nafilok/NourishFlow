@@ -9,6 +9,20 @@ import {
   getSymptomLabel,
 } from "@/lib/constants";
 import { generateLocalRecommendations } from "@/lib/nutritionRules";
+import {
+  getCandidateModels,
+  isAuthOrNetworkFatalError,
+  isGroundingAvailable,
+  isModelAvailable,
+  isNotFoundModelError,
+  isQuotaOrRateLimitError,
+  isTransientServerError,
+  markGroundingRateLimited,
+  markModelNotFound,
+  markModelRateLimited,
+  markModelWorking,
+  parseRetryAfterMs,
+} from "@/lib/geminiHealth";
 import { checkRateLimit } from "@/lib/rateLimit";
 import type {
   AdaptiveContext,
@@ -29,8 +43,6 @@ export const dynamic = "force-dynamic";
 
 const GROUNDED_TIMEOUT_MS = 22000;
 const STANDARD_TIMEOUT_MS = 14000;
-const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
-const FALLBACK_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"];
 
 const VALID_PARKING_STATUSES: CarParkingStatus[] = [
   "ramah_mobil",
@@ -48,14 +60,6 @@ function getClientIp(request: NextRequest): string {
   const realIp = request.headers.get("x-real-ip")?.trim();
   if (realIp) return realIp;
   return "anonymous-local";
-}
-
-function getCandidateModels(): string[] {
-  const configured = process.env.GEMINI_MODEL?.trim();
-  const list = configured
-    ? [configured, ...FALLBACK_MODELS]
-    : [DEFAULT_GEMINI_MODEL, ...FALLBACK_MODELS];
-  return Array.from(new Set(list));
 }
 
 function sanitizeAdaptiveContext(raw: unknown): AdaptiveContext | undefined {
@@ -327,6 +331,7 @@ function normalizeParkingStatus(value: unknown, note: string): CarParkingStatus 
 function parseAndValidateGeminiResponse(
   rawText: string,
   grounded: boolean,
+  modelUsed: string,
   groundingSources?: GroundingSource[]
 ): RecommendResponse | null {
   try {
@@ -398,6 +403,7 @@ function parseAndValidateGeminiResponse(
     return {
       source: "ai",
       fallbackReason: null,
+      modelUsed,
       grounded,
       groundingSources:
         groundingSources && groundingSources.length > 0 ? groundingSources : undefined,
@@ -536,7 +542,7 @@ function buildPrompts(input: CheckInInput): {
     ``,
     `Tugas:`,
     `Berikan TEPAT 3 rekomendasi makanan berbeda yang realistis dan cocok untuk kondisi pengguna saat ini.`,
-    `Jika lokasi pengguna diisi dan kamu menemukan tempat makan/restoran/kafe nyata yang cocok di area tersebut lewat pencarian web, sebutkan nama tempat spesifiknya di field "placeName", cantumkan range harga per porsi/orang yang realistis di "priceRange", serta info apakah parkirannya ramah mobil di "carParkingStatus" & "carParkingNote". Jika tidak menemukan restoran spesifik, kosongkan "placeName" ("") dan tetap berikan estimasi range harga serta info umum kondisi parkir mobil untuk jenis tempat makan tersebut.`
+    `Sertakan juga estimasi "priceRange" per porsi/orang yang realistis di Indonesia, serta kondisi parkiran mobil di "carParkingStatus" dan "carParkingNote". Jika kamu mengenal nama restoran/kafe/brand populer yang nyata di area pengguna untuk menu tersebut, boleh cantumkan di "placeName"; jika tidak yakin dengan nama tempat spesifik, kosongkan "placeName" ("") agar tetap akurat dan tidak mengarang nama restoran.`
   );
 
   const systemInstruction = [
@@ -604,7 +610,7 @@ Kembalikan HANYA JSON valid dengan struktur persis seperti ini (tanpa teks lain 
   }
 
   const sources = extractGroundingSources(response);
-  return parseAndValidateGeminiResponse(response.text, sources.length > 0, sources);
+  return parseAndValidateGeminiResponse(response.text, sources.length > 0, model, sources);
 }
 
 async function callStructuredGemini(
@@ -690,47 +696,125 @@ async function callStructuredGemini(
     return null;
   }
 
-  return parseAndValidateGeminiResponse(response.text, false);
+  return parseAndValidateGeminiResponse(response.text, false, model);
+}
+
+interface GeminiAttemptOutcome {
+  result: RecommendResponse | null;
+  quotaExceeded: boolean;
+  errorDetail?: string;
 }
 
 async function fetchGeminiRecommendations(
   input: CheckInInput,
   apiKey: string
-): Promise<RecommendResponse | null> {
+): Promise<GeminiAttemptOutcome> {
   const ai = new GoogleGenAI({ apiKey });
   const candidateModels = getCandidateModels();
   const { userPrompt, systemInstruction } = buildPrompts(input);
 
-  for (const model of candidateModels) {
-    // 1. Prioritaskan Google Search Grounding agar data restoran, harga, dan parkir mobil lebih akurat
-    try {
-      const grounded = await callGroundedGemini(ai, model, userPrompt, systemInstruction);
-      if (grounded) return grounded;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.warn(`[NourishFlow] Grounded Gemini (${model}) gagal:`, msg);
-      if (/401|403|API_KEY|QUOTA|429|fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|NETWORK/i.test(msg)) {
-        throw err;
-      }
-      if (/404|NOT_FOUND/i.test(msg)) {
-        continue; // Coba model fallback berikutnya
+  // Google Search Grounding di-hold secara default (hanya aktif jika GEMINI_ENABLE_GROUNDING=true)
+  // agar hemat kuota Free Tier Google AI Studio dan Generative AI Structured Output selalu stabil.
+  const hasLocationContext = Boolean(input.locationText.trim() || input.coordinates);
+  let allowGrounding = hasLocationContext && isGroundingAvailable();
+
+  // Prioritaskan model yang tidak sedang cooldown 429/503 dan tidak 404
+  const availableModels = candidateModels.filter((m) => isModelAvailable(m));
+  if (availableModels.length === 0) {
+    return {
+      result: null,
+      quotaExceeded: true,
+      errorDetail:
+        "Kuota permintaan Gemini API (429 Too Many Requests) sedang dalam masa jeda. Tunggu sebentar lalu tekan Refresh API atau pakai Mode Cepat.",
+    };
+  }
+
+  // Batasi maksimal 2 model per permintaan agar tidak memicu spam RPM
+  const modelsToTry = availableModels.slice(0, 2);
+  let hitQuota = false;
+  let lastErrorDetail = "Gemini API sedang belum tersedia saat ini.";
+
+  for (const model of modelsToTry) {
+    // 1. Opsional: Google Search Grounding (hanya jika GEMINI_ENABLE_GROUNDING=true)
+    if (allowGrounding) {
+      allowGrounding = false;
+      try {
+        const grounded = await callGroundedGemini(ai, model, userPrompt, systemInstruction);
+        if (grounded) {
+          markModelWorking(model);
+          return { result: grounded, quotaExceeded: false };
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn(`[NourishFlow] Grounded Gemini (${model}) gagal:`, msg);
+        if (isAuthOrNetworkFatalError(msg)) {
+          return {
+            result: null,
+            quotaExceeded: false,
+            errorDetail: /fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|NETWORK/i.test(msg)
+              ? "Koneksi ke server Gemini API terputus."
+              : "API Key Gemini tidak valid atau ditolak server.",
+          };
+        }
+        if (isNotFoundModelError(msg)) {
+          markModelNotFound(model);
+          continue;
+        }
+        if (isQuotaOrRateLimitError(msg)) {
+          markGroundingRateLimited();
+          hitQuota = true;
+          lastErrorDetail =
+            "Kuota pencarian live Google Search penuh (429); beralih ke Generative AI standar.";
+        }
       }
     }
 
-    // 2. Fallback ke panggilan Gemini terstruktur tanpa Google Search
+    // 2. Jalur Utama: Generative AI Structured JSON Output (1 panggilan langsung, cepat & hemat kuota)
     try {
       const structured = await callStructuredGemini(ai, model, userPrompt, systemInstruction);
-      if (structured) return structured;
+      if (structured) {
+        markModelWorking(model);
+        return { result: structured, quotaExceeded: false };
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.warn(`[NourishFlow] Structured Gemini (${model}) gagal:`, msg);
-      if (/401|403|API_KEY|QUOTA|429|fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|NETWORK/i.test(msg)) {
-        throw err;
+      if (isAuthOrNetworkFatalError(msg)) {
+        return {
+          result: null,
+          quotaExceeded: false,
+          errorDetail: /fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|NETWORK/i.test(msg)
+            ? "Koneksi ke server Gemini API terputus."
+            : "API Key Gemini tidak valid atau ditolak server.",
+        };
+      }
+      if (isNotFoundModelError(msg)) {
+        // Blacklist model 404 agar tidak pernah membuang request lagi
+        markModelNotFound(model);
+        continue;
+      }
+      if (isTransientServerError(msg)) {
+        // 503 Service Unavailable / overloaded sementara -> jeda 30 detik & coba model fallback
+        markModelRateLimited(model, 30000);
+        lastErrorDetail = `Server Gemini (${model}) sedang sibuk (503). Coba lagi sebentar lagi.`;
+        continue;
+      }
+      if (isQuotaOrRateLimitError(msg)) {
+        const retryMs = parseRetryAfterMs(msg, 60000);
+        markModelRateLimited(model, retryMs);
+        hitQuota = true;
+        const retrySec = Math.ceil(retryMs / 1000);
+        lastErrorDetail = `Kuota Gemini API (429 Too Many Requests) penuh pada ${model}. Tunggu ±${retrySec} detik atau pakai Mode Cepat.`;
+        continue;
       }
     }
   }
 
-  return null;
+  return {
+    result: null,
+    quotaExceeded: hitQuota,
+    errorDetail: lastErrorDetail,
+  };
 }
 
 export async function POST(request: NextRequest) {
@@ -757,6 +841,8 @@ export async function POST(request: NextRequest) {
   const rate = checkRateLimit(clientIp);
   if (!rate.allowed) {
     const fallback = generateLocalRecommendations(validatedInput, "rate_limited");
+    fallback.fallbackMessage =
+      "Batas permintaan lokal tercapai (15 permintaan/10 menit). Sementara menggunakan Mode Cepat offline.";
     return NextResponse.json(fallback, {
       status: 200,
       headers: {
@@ -769,6 +855,8 @@ export async function POST(request: NextRequest) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     const fallback = generateLocalRecommendations(validatedInput, "no_api_key");
+    fallback.fallbackMessage =
+      "GEMINI_API_KEY belum diatur di server. Menggunakan katalog Mode Cepat lokal.";
     return NextResponse.json(fallback, {
       status: 200,
       headers: {
@@ -779,9 +867,9 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const aiResult = await fetchGeminiRecommendations(validatedInput, apiKey);
-    if (aiResult) {
-      return NextResponse.json(aiResult, {
+    const outcome = await fetchGeminiRecommendations(validatedInput, apiKey);
+    if (outcome.result) {
+      return NextResponse.json(outcome.result, {
         status: 200,
         headers: {
           "Cache-Control": "no-store",
@@ -789,6 +877,17 @@ export async function POST(request: NextRequest) {
         },
       });
     }
+
+    const reason = outcome.quotaExceeded ? "quota_exceeded" : "ai_unavailable";
+    const fallback = generateLocalRecommendations(validatedInput, reason);
+    fallback.fallbackMessage = outcome.errorDetail;
+    return NextResponse.json(fallback, {
+      status: 200,
+      headers: {
+        "Cache-Control": "no-store",
+        "X-RateLimit-Remaining": String(rate.remaining),
+      },
+    });
   } catch (err) {
     console.warn(
       "[NourishFlow] Gemini API fallback aktif:",
@@ -797,6 +896,8 @@ export async function POST(request: NextRequest) {
   }
 
   const fallback = generateLocalRecommendations(validatedInput, "ai_unavailable");
+  fallback.fallbackMessage =
+    "Gemini API belum merespons saat ini. Sementara menampilkan hasil Mode Cepat lokal.";
   return NextResponse.json(fallback, {
     status: 200,
     headers: {

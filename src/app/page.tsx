@@ -77,7 +77,7 @@ export default function HomePage() {
   const [selectionToast, setSelectionToast] = useState<string | null>(null);
 
   const checkApiStatus = useCallback(
-    async (probe: boolean, aiEnabledOverride?: boolean) => {
+    async (probe: boolean, aiEnabledOverride?: boolean, resetCooldown: boolean = false) => {
       const aiActive =
         aiEnabledOverride !== undefined ? aiEnabledOverride : getPreferences().aiEnabled;
 
@@ -110,7 +110,11 @@ export default function HomePage() {
       );
 
       try {
-        const res = await fetch(`/api/status${probe ? "?probe=1" : ""}`, {
+        const query = new URLSearchParams();
+        if (probe) query.set("probe", "1");
+        if (resetCooldown) query.set("reset", "1");
+        const qs = query.toString();
+        const res = await fetch(`/api/status${qs ? `?${qs}` : ""}`, {
           cache: "no-store",
         });
         if (!res.ok) {
@@ -128,6 +132,12 @@ export default function HomePage() {
           setConnectionState("ready");
           setStatusMessage(
             data.message || "AI Ready · siap menerima prompt & cek info tempat makan."
+          );
+        } else if (data.status === "quota_exceeded") {
+          setConnectionState("quota_exceeded");
+          setStatusMessage(
+            data.message ||
+              "Kuota Gemini API (429 Too Many Requests) sedang penuh. Tunggu ±1 menit lalu tekan Refresh API."
           );
         } else if (data.status === "no_api_key") {
           setConnectionState("no_api_key");
@@ -162,7 +172,9 @@ export default function HomePage() {
     setSelections(getMealSelections());
     setHydrated(true);
 
-    void checkApiStatus(true, prefs.aiEnabled);
+    // Cek status konfigurasi tanpa memakan kuota probe saat mount;
+    // probe ke server Gemini dijalankan saat user klik "Refresh API" atau "Nyalakan AI".
+    void checkApiStatus(false, prefs.aiEnabled);
 
     const handlePrefsSync = () => {
       const latest = getPreferences();
@@ -208,7 +220,7 @@ export default function HomePage() {
       aiEnabled: enable,
     });
     setPreferences(updated);
-    void checkApiStatus(enable, enable);
+    void checkApiStatus(enable, enable, enable);
   };
 
   const handleToggleFavorite = (food: FoodRecommendation) => {
@@ -263,10 +275,36 @@ export default function HomePage() {
         ) {
           if (data.source === "ai") {
             setConnectionState("ready");
+            if (data.modelUsed) setModelName(data.modelUsed);
+            setStatusMessage(
+              data.grounded
+                ? `AI Ready · terhubung ke ${data.modelUsed || modelName || "Gemini"} (dengan pencarian tempat live).`
+                : `AI Ready · terhubung ke ${data.modelUsed || modelName || "Gemini"}.`
+            );
+          } else if (data.fallbackReason === "quota_exceeded") {
+            setConnectionState("quota_exceeded");
+            setStatusMessage(
+              data.fallbackMessage ||
+                "Kuota Gemini API (429 Too Many Requests) sedang penuh di Google AI Studio. Tunggu ±1 menit lalu klik Refresh API."
+            );
+          } else if (data.fallbackReason === "rate_limited") {
+            setConnectionState("quota_exceeded");
+            setStatusMessage(
+              data.fallbackMessage ||
+                "Batas permintaan lokal sementara tercapai. Menampilkan hasil Mode Cepat lokal."
+            );
           } else if (data.fallbackReason === "no_api_key") {
             setConnectionState("no_api_key");
+            setStatusMessage(
+              data.fallbackMessage ||
+                "GEMINI_API_KEY belum diatur di server. Aplikasi berjalan di Mode Cepat (Offline)."
+            );
           } else if (data.fallbackReason === "ai_unavailable") {
             setConnectionState("unavailable");
+            setStatusMessage(
+              data.fallbackMessage ||
+                "Gemini API belum merespons saat ini. Klik Refresh API untuk mencoba ulang."
+            );
           }
           return data;
         }
@@ -397,7 +435,7 @@ export default function HomePage() {
           statusMessage={statusMessage}
           modelName={modelName}
           isChecking={isCheckingStatus}
-          onRefresh={() => void checkApiStatus(true)}
+          onRefresh={() => void checkApiStatus(true, undefined, true)}
           onToggleAi={handleToggleAi}
         />
       )}

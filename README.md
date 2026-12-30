@@ -20,9 +20,9 @@ NourishFlow menyediakan **pilihan profil di awal** antara **Mode Umum (Semua Gen
   - Belajar secara adaptif dari **riwayat prompt**, **menu favorit**, dan tombol **"Pilih Menu Ini"** pada setiap kartu rekomendasi.
   - Melacak berapa hari lalu suatu makanan terakhir dipilih dan otomatis menghindarinya dari rekomendasi utama selama masa jeda (default **14 hari / 2 minggu**, dapat diubah ke **7, 14, atau 30 hari** di halaman Riwayat).
   - Menampilkan keterangan jelas pada kartu apabila menu pernah dipilih beberapa hari sebelumnya, serta tombol **"Tampilkan 3 Alternatif Lainnya"** untuk memunculkan variasi menu segar jika pilihan teratas baru saja dimakan.
-- **Info Tempat Spesifik, Range Harga & Parkir Mobil Friendly**:
-  - Setiap kartu dari 3 rekomendasi teratas menampilkan **estimasi range harga** dan **kondisi parkir mobil** (*Ramah Mobil, Parkir Terbatas, Kurang Ramah Mobil*).
-  - Menggunakan **Gemini API dengan Google Search Grounding** (`@google/genai`) untuk mencari nama restoran/kafe spesifik di area pengguna beserta kisaran harga dan info parkiran mobil yang lebih akurat (dengan fallback rapi ke estimasi AI standar maupun katalog lokal 40+ menu saat offline).
+- **Info Tempat, Range Harga & Parkir Mobil Friendly**:
+  - Setiap kartu dari 3 rekomendasi teratas menampilkan **estimasi range harga** dan **kondisi parkir mobil** (*Ramah Mobil, Parkir Terbatas, Kurang Ramah Mobil*), serta nama tempat makan populer jika tersedia.
+  - Secara default menggunakan **Gemini Generative AI (Structured JSON Output)** secara langsung agar respons cepat, akurat, dan hemat kuota Free Tier Google AI Studio (fitur **Google Search Grounding** tetap tersedia secara opsional melalui `GEMINI_ENABLE_GROUNDING=true` bila memiliki kuota lebih besar). Tetap dilengkapi fallback katalog lokal 40+ menu saat offline.
 - **Indikator Status Real-Time (AI Ready vs Offline) + Kontrol API**:
   - Menampilkan status koneksi dan kesiapan API secara langsung (*AI Ready*, *Mode Offline*, *AI Nonaktif*, atau *API Belum Siap*) sebelum pengguna mengisi prompt.
   - Dilengkapi endpoint `GET /api/status` (`?probe=1`), tombol **Refresh API** untuk cek ulang koneksi server Gemini, dan saklar **Nyalakan / Matikan AI** untuk beralih cepat antara mode AI dan Mode Cepat lokal.
@@ -58,7 +58,8 @@ NourishFlow menyediakan **pilihan profil di awal** antara **Mode Umum (Semua Gen
 3. Framework preset akan terdeteksi otomatis sebagai **Next.js**.
 4. *(Opsional)* Di bagian **Environment Variables**, tambahkan:
    - `GEMINI_API_KEY` = API key Google Gemini kamu *(jangan gunakan prefix `NEXT_PUBLIC_`)*
-   - `GEMINI_MODEL` = `gemini-2.5-flash` *(opsional; direkomendasikan karena mendukung Google Search Grounding)*
+   - `GEMINI_MODEL` = `gemini-2.5-flash` *(opsional; bisa juga `gemini-2.5-flash-lite` untuk kuota Free Tier paling lega)*
+   - `GEMINI_ENABLE_GROUNDING` = `true` *(opsional, default `false` — aktifkan hanya jika ingin pencarian restoran live Google Search)*
 5. Klik **Deploy**. Setelah live dengan HTTPS, aplikasi siap dipasang ke Home Screen iPhone (Safari → Bagikan → *Tambah ke Layar Utama*) maupun Android (Chrome → *Install App*).
 
 ---

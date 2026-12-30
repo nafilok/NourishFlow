@@ -85,7 +85,9 @@ export function RecommendationResults({
             <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
             {result.fallbackReason === "ai_disabled"
               ? "Mode Cepat (AI Nonaktif)"
-              : "Mode Cepat (Offline)"}
+              : result.fallbackReason === "quota_exceeded"
+                ? "Mode Cepat (Limit Kuota AI 429)"
+                : "Mode Cepat (Offline)"}
           </span>
         ) : isGroundedAi ? (
           <span className="inline-flex min-h-[32px] items-center gap-1.5 rounded-full border border-[#CBE0D1] bg-[#EDF5EF] px-3 py-1 text-xs font-semibold text-[#3F634A]">

@@ -90,6 +90,7 @@ export type RecommendationSource = "ai" | "fallback";
 export type FallbackReason =
   | "no_api_key"
   | "ai_unavailable"
+  | "quota_exceeded"
   | "rate_limited"
   | "offline"
   | "ai_disabled"
@@ -98,6 +99,8 @@ export type FallbackReason =
 export interface RecommendResponse {
   source: RecommendationSource;
   fallbackReason: FallbackReason;
+  fallbackMessage?: string;
+  modelUsed?: string;
   grounded?: boolean;
   groundingSources?: GroundingSource[];
   empathyNote: string;
@@ -155,13 +158,15 @@ export type ApiConnectionState =
   | "offline"
   | "ai_disabled"
   | "no_api_key"
+  | "quota_exceeded"
   | "unavailable";
 
 export interface ApiStatusResponse {
   configured: boolean;
   reachable: boolean;
-  status: "ready" | "no_api_key" | "unavailable";
+  status: "ready" | "no_api_key" | "quota_exceeded" | "unavailable";
   model: string;
   message: string;
+  retryAfterSec?: number;
   checkedAt: string;
 }

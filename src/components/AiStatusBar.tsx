@@ -56,6 +56,14 @@ export function AiStatusBar({
           label: "AI Nonaktif (Mode Cepat)",
           icon: <Power className="h-3.5 w-3.5 text-[#8A7770]" aria-hidden="true" />,
         };
+      case "quota_exceeded":
+        return {
+          container: "border-[#EED9B3] bg-[#FBF4E6]",
+          dot: "bg-[#C48B3B]",
+          badgeText: "text-[#8F6024]",
+          label: "Limit Kuota AI (429 · Offline)",
+          icon: <AlertTriangle className="h-3.5 w-3.5 text-[#B47A29]" aria-hidden="true" />,
+        };
       case "no_api_key":
       case "unavailable":
       default:
