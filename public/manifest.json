@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "NourishFlow — Panduan Makan Sesuai Siklus",
+  "name": "NourishFlow — Teman Pilih Makan Harian",
   "short_name": "NourishFlow",
-  "description": "Aplikasi pendamping harian berbahasa Indonesia untuk membantu perempuan memilih makanan yang nyaman sesuai fase siklus menstruasi, mood, dan gejala fisik.",
+  "description": "Aplikasi pendamping harian universal gender berbahasa Indonesia untuk membantu memilih makanan yang pas sesuai kondisi tubuh, mood, riwayat makan, kisaran harga, dan info parkir mobil.",
   "lang": "id",
   "dir": "ltr",
   "start_url": "/?source=pwa",
@@ -44,14 +44,14 @@
     {
       "name": "Riwayat & Favorit",
       "short_name": "Riwayat",
-      "description": "Lihat catatan check-in dan menu favoritmu",
+      "description": "Lihat catatan check-in, menu dipilih, dan favoritmu",
       "url": "/riwayat",
       "icons": [{ "src": "/icons/icon-192x192.png", "sizes": "192x192" }]
     },
     {
-      "name": "Panduan Siklus",
+      "name": "Panduan Nutrisi",
       "short_name": "Panduan",
-      "description": "Ringkasan nutrisi tiap fase siklus menstruasi",
+      "description": "Ringkasan nutrisi praktis untuk berbagai kondisi tubuh",
       "url": "/panduan",
       "icons": [{ "src": "/icons/icon-192x192.png", "sizes": "192x192" }]
     }

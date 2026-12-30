@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { BottomNav } from "./BottomNav";
+import { HeaderControls } from "./HeaderControls";
 
 function BrandMark() {
   return (
@@ -25,7 +26,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-[100dvh] flex flex-col">
       <header className="sticky top-0 z-30 border-b border-[#F1E6DC]/80 bg-[#FFFBF7]/90 backdrop-blur-md pt-[env(safe-area-inset-top)]">
-        <div className="mx-auto flex h-14 max-w-xl items-center justify-between px-4">
+        <div className="mx-auto flex h-14 max-w-xl items-center justify-between gap-2 px-4">
           <Link
             href="/"
             className="flex items-center gap-2.5 rounded-xl py-1 focus-visible:outline-2 focus-visible:outline-[#C46555]"
@@ -36,17 +37,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 NourishFlow
               </span>
               <span className="mt-0.5 text-[11px] font-medium leading-none text-[#7A6A64]">
-                Kenali kebutuhan tubuhmu
+                Teman pilih makan harianmu
               </span>
             </div>
           </Link>
 
-          <Link
-            href="/panduan"
-            className="inline-flex min-h-[36px] items-center rounded-full border border-[#F1E6DC] bg-white px-3 text-xs font-medium text-[#6E5D57] transition hover:border-[#E4D1C2] hover:text-[#2D2421]"
-          >
-            Siklus 101
-          </Link>
+          <HeaderControls />
         </div>
       </header>
 

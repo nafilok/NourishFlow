@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
   Check,
+  History,
   LocateFixed,
   MapPin,
+  Plus,
   ShieldAlert,
   Sparkles,
   X,
@@ -14,20 +16,25 @@ import {
 import {
   COMMON_ALLERGIES,
   CYCLE_PHASES,
-  SYMPTOM_OPTIONS,
+  DAILY_FOCUSES,
   estimatePhaseFromDay,
   getPhaseLabel,
+  getSymptomsForMode,
 } from "@/lib/constants";
 import type {
   CheckInInput,
   Coordinates,
   CyclePhase,
+  DailyFocus,
+  ProfileMode,
   SymptomId,
   UserPreferences,
 } from "@/types/nourish";
 
 interface QuickCheckInProps {
+  profileMode: ProfileMode;
   preferences: UserPreferences;
+  activeCooldownCount: number;
   onOpenAllergySheet: () => void;
   onSubmit: (input: CheckInInput) => void;
 }
@@ -35,14 +42,19 @@ interface QuickCheckInProps {
 const TOTAL_STEPS = 3;
 
 export function QuickCheckIn({
+  profileMode,
   preferences,
+  activeCooldownCount,
   onOpenAllergySheet,
   onSubmit,
 }: QuickCheckInProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [dailyFocus, setDailyFocus] = useState<DailyFocus>("bingung_makan");
   const [cyclePhase, setCyclePhase] = useState<CyclePhase>("menstruasi");
   const [cycleDayText, setCycleDayText] = useState<string>("");
   const [symptoms, setSymptoms] = useState<SymptomId[]>([]);
+  const [customSymptoms, setCustomSymptoms] = useState<string[]>([]);
+  const [customSymptomDraft, setCustomSymptomDraft] = useState<string>("");
   const [customInput, setCustomInput] = useState<string>("");
   const [locationText, setLocationText] = useState<string>(
     preferences.defaultLocationText || ""
@@ -52,7 +64,23 @@ export function QuickCheckIn({
     "idle" | "loading" | "ready" | "denied" | "unsupported"
   >("idle");
 
+  // Sinkronkan lokasi default bila preferences baru ter-hydrate
+  useEffect(() => {
+    if (!locationText && preferences.defaultLocationText) {
+      setLocationText(preferences.defaultLocationText);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preferences.defaultLocationText]);
+
+  // Bersihkan gejala khusus siklus bila berpindah ke Mode Umum
+  useEffect(() => {
+    if (profileMode === "general") {
+      setSymptoms((prev) => prev.filter((id) => id !== "kram_perut"));
+    }
+  }, [profileMode]);
+
   const parsedDay =
+    profileMode === "cycle" &&
     cycleDayText.trim() !== "" &&
     Number.isInteger(Number(cycleDayText)) &&
     Number(cycleDayText) >= 1 &&
@@ -61,6 +89,7 @@ export function QuickCheckIn({
       : null;
 
   const estimatedPhase = parsedDay ? estimatePhaseFromDay(parsedDay) : null;
+  const visibleSymptoms = getSymptomsForMode(profileMode);
 
   const combinedAllergies = [
     ...preferences.allergies.map(
@@ -73,6 +102,39 @@ export function QuickCheckIn({
     setSymptoms((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
+  };
+
+  const commitCustomSymptomDraft = (rawValue: string): string[] => {
+    const pieces = rawValue
+      .split(",")
+      .map((s) => s.trim().slice(0, 50))
+      .filter(Boolean);
+
+    if (pieces.length === 0) return customSymptoms;
+
+    const next = [...customSymptoms];
+    for (const item of pieces) {
+      if (
+        next.length < 8 &&
+        !next.some((existing) => existing.toLowerCase() === item.toLowerCase())
+      ) {
+        next.push(item);
+      }
+    }
+    setCustomSymptoms(next);
+    setCustomSymptomDraft("");
+    return next;
+  };
+
+  const removeCustomSymptom = (label: string) => {
+    setCustomSymptoms((prev) => prev.filter((item) => item !== label));
+  };
+
+  const handleStep2Next = () => {
+    if (customSymptomDraft.trim()) {
+      commitCustomSymptomDraft(customSymptomDraft);
+    }
+    setStep(3);
   };
 
   const handleRequestGeolocation = () => {
@@ -103,17 +165,26 @@ export function QuickCheckIn({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const finalCustomSymptoms = customSymptomDraft.trim()
+      ? commitCustomSymptomDraft(customSymptomDraft)
+      : customSymptoms;
     const rawAllergies = [...preferences.allergies, ...preferences.customAvoidances];
+
     onSubmit({
-      cyclePhase,
-      cycleDay: parsedDay,
+      profileMode,
+      dailyFocus: profileMode === "general" ? dailyFocus : undefined,
+      cyclePhase: profileMode === "cycle" ? cyclePhase : "lewati",
+      cycleDay: profileMode === "cycle" ? parsedDay : null,
       symptoms,
+      customSymptoms: finalCustomSymptoms,
       customInput: customInput.trim(),
       allergies: rawAllergies,
       locationText: locationText.trim(),
       coordinates,
     });
   };
+
+  const totalSelectedSymptoms = symptoms.length + customSymptoms.length;
 
   return (
     <form
@@ -154,8 +225,83 @@ export function QuickCheckIn({
         />
       </div>
 
-      {/* LANGKAH 1: SIKLUS MENSTRUASI */}
-      {step === 1 && (
+      {/* LANGKAH 1: KONDISI HARIAN (MODE UMUM) ATAU SIKLUS MENSTRUASI (MODE SIKLUS) */}
+      {step === 1 && profileMode === "general" && (
+        <div className="mt-5 space-y-4 animate-fade-slide">
+          <div>
+            <h2 className="font-serif text-xl font-semibold text-[#2D2421]">
+              Situasi &amp; Fokus Hari Ini
+            </h2>
+            <p className="mt-1 text-xs text-[#6E5D57]">
+              Pilih kondisi yang paling menggambarkan harimu sekarang, biar nggak bingung mau makan apa.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {DAILY_FOCUSES.map((item) => {
+              const selected = dailyFocus === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setDailyFocus(item.id)}
+                  aria-pressed={selected}
+                  className={`flex min-h-[80px] flex-col items-start justify-between rounded-2xl border p-3.5 text-left transition active:scale-[0.98] ${
+                    selected
+                      ? `${item.accentBg} ${item.accentBorder} shadow-[0_2px_10px_rgba(196,101,85,0.10)]`
+                      : "border-[#EFE4DA] bg-[#FFFDFB] hover:border-[#DECABB]"
+                  }`}
+                >
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <span
+                      className={`text-sm font-semibold leading-tight ${
+                        selected ? item.accentText : "text-[#2D2421]"
+                      }`}
+                    >
+                      {item.label}
+                    </span>
+                    {selected && (
+                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#C46555] text-white">
+                        <Check className="h-3 w-3" aria-hidden="true" />
+                      </span>
+                    )}
+                  </div>
+                  <span className="mt-1 text-[11px] leading-snug text-[#6E5D57]">
+                    {item.shortDesc}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setDailyFocus("lewati")}
+            aria-pressed={dailyFocus === "lewati"}
+            className={`flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border px-4 text-sm font-medium transition active:scale-[0.99] ${
+              dailyFocus === "lewati"
+                ? "border-[#587D64] bg-[#EDF5EF] text-[#466B52] font-semibold"
+                : "border-dashed border-[#DFCFC0] bg-[#FFFBF7] text-[#6E5D57] hover:border-[#C9B3A0]"
+            }`}
+          >
+            {dailyFocus === "lewati" && (
+              <Check className="h-4 w-4" aria-hidden="true" />
+            )}
+            Lewati / Bebas aja
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStep(2)}
+            className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl bg-[#C46555] px-5 text-sm font-semibold text-white shadow-[0_3px_14px_rgba(196,101,85,0.24)] transition hover:bg-[#AE5243] active:scale-[0.99]"
+          >
+            Lanjut ke Mood &amp; Gejala
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {step === 1 && profileMode === "cycle" && (
         <div className="mt-5 space-y-4 animate-fade-slide">
           <div>
             <h2 className="font-serif text-xl font-semibold text-[#2D2421]">
@@ -270,7 +416,7 @@ export function QuickCheckIn({
         </div>
       )}
 
-      {/* LANGKAH 2: MOOD & GEJALA FISIK */}
+      {/* LANGKAH 2: MOOD, GEJALA FISIK & GEJALA CUSTOM */}
       {step === 2 && (
         <div className="mt-5 space-y-4 animate-fade-slide">
           <div>
@@ -278,12 +424,12 @@ export function QuickCheckIn({
               Apa yang sedang kamu rasakan?
             </h2>
             <p className="mt-1 text-xs text-[#6E5D57]">
-              Pilih satu atau beberapa gejala/mood yang terasa sekarang (boleh dilewati).
+              Pilih satu atau beberapa kondisi, atau tulis sendiri gejala yang tidak ada di daftar.
             </p>
           </div>
 
           <div className="flex flex-wrap gap-2">
-            {SYMPTOM_OPTIONS.map((sym) => {
+            {visibleSymptoms.map((sym) => {
               const selected = symptoms.includes(sym.id);
               return (
                 <button
@@ -291,7 +437,7 @@ export function QuickCheckIn({
                   type="button"
                   onClick={() => toggleSymptom(sym.id)}
                   aria-pressed={selected}
-                  className={`inline-flex min-h-[46px] items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium transition active:scale-[0.97] ${
+                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-full border px-3.5 py-2 text-sm font-medium transition active:scale-[0.97] ${
                     selected
                       ? "border-[#C46555] bg-[#FDF0EC] text-[#B45344] font-semibold shadow-[0_2px_8px_rgba(196,101,85,0.12)]"
                       : "border-[#EFE4DA] bg-[#FFFDFB] text-[#3F342F] hover:border-[#DECABB]"
@@ -305,10 +451,71 @@ export function QuickCheckIn({
             })}
           </div>
 
+          {/* Input Gejala / Kondisi Custom */}
+          <div className="rounded-2xl border border-[#F3E9DF] bg-[#FFFBF7] p-3.5">
+            <label
+              htmlFor="custom-symptom-input"
+              className="block text-xs font-semibold text-[#4B3E39]"
+            >
+              Ada gejala atau kondisi lain? Tulis sendiri{" "}
+              <span className="font-normal text-[#8A7770]">(ikut jadi parameter)</span>
+            </label>
+            <div className="mt-2 flex gap-2">
+              <input
+                id="custom-symptom-input"
+                type="text"
+                maxLength={50}
+                value={customSymptomDraft}
+                onChange={(e) => setCustomSymptomDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    commitCustomSymptomDraft(customSymptomDraft);
+                  }
+                }}
+                placeholder="Misal: radang tenggorokan, masuk angin, pegal habis gym..."
+                className="min-h-[44px] flex-1 rounded-xl border border-[#E5D7C9] bg-white px-3 text-sm text-[#2D2421] placeholder:text-[#A3928A] focus:border-[#C46555] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => commitCustomSymptomDraft(customSymptomDraft)}
+                disabled={!customSymptomDraft.trim() || customSymptoms.length >= 8}
+                aria-label="Tambah gejala custom"
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-xl border border-[#E5D7C9] bg-white px-3 text-xs font-semibold text-[#C46555] transition hover:bg-[#FDF0EC] disabled:opacity-50"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span>Tambah</span>
+              </button>
+            </div>
+
+            {customSymptoms.length > 0 && (
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                {customSymptoms.map((item) => (
+                  <span
+                    key={item}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[#D8E7DC] bg-[#EDF5EF] pl-3 pr-1.5 text-xs font-semibold text-[#466B52]"
+                  >
+                    <span>{item}</span>
+                    <button
+                      type="button"
+                      onClick={() => removeCustomSymptom(item)}
+                      aria-label={`Hapus gejala ${item}`}
+                      className="flex h-6 w-6 items-center justify-center rounded-full hover:bg-[#D8E7DC]"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
           <p className="text-xs text-[#7A6A64]">
-            {symptoms.length === 0
+            {totalSelectedSymptoms === 0
               ? "Belum ada yang dipilih — tetap bisa lanjut ke langkah terakhir."
-              : `${symptoms.length} kondisi dipilih.`}
+              : `${totalSelectedSymptoms} kondisi dipilih${
+                  customSymptoms.length > 0 ? ` (${customSymptoms.length} ditulis sendiri)` : ""
+                }.`}
           </p>
 
           <div className="flex gap-2.5 pt-1">
@@ -322,7 +529,7 @@ export function QuickCheckIn({
             </button>
             <button
               type="button"
-              onClick={() => setStep(3)}
+              onClick={handleStep2Next}
               className="flex min-h-[50px] flex-1 items-center justify-center gap-2 rounded-2xl bg-[#C46555] px-5 text-sm font-semibold text-white shadow-[0_3px_14px_rgba(196,101,85,0.24)] transition hover:bg-[#AE5243] active:scale-[0.99]"
             >
               Lanjut ke Konteks
@@ -340,9 +547,21 @@ export function QuickCheckIn({
               Ada catatan tambahan?
             </h2>
             <p className="mt-1 text-xs text-[#6E5D57]">
-              Tulis budget, cuaca, selera, atau lokasi agar rekomendasi &amp; pencarian Maps makin pas.
+              Tulis budget, cuaca, selera, bawa mobil/motor, atau area lokasi agar rekomendasi tempat, harga &amp; parkir makin akurat.
             </p>
           </div>
+
+          {/* Info Memori Adaptif Aktif */}
+          {activeCooldownCount > 0 && (
+            <div className="flex items-center gap-2 rounded-2xl border border-[#D8E7DC] bg-[#EDF5EF]/75 px-3.5 py-2.5 text-xs text-[#3F634A]">
+              <History className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                Mode adaptif aktif: otomatis menghindari{" "}
+                <strong>{activeCooldownCount} menu</strong> yang baru kamu pilih dalam{" "}
+                {preferences.cooldownDays} hari terakhir agar nggak bosan.
+              </span>
+            </div>
+          )}
 
           {/* Ringkasan Alergi Tersimpan */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#F3E9DF] bg-[#FFFBF7] px-3.5 py-2.5">
@@ -384,7 +603,7 @@ export function QuickCheckIn({
               maxLength={400}
               value={customInput}
               onChange={(e) => setCustomInput(e.target.value)}
-              placeholder="Contoh: Lagi hujan, budget di bawah 30 ribu, nggak mau terlalu pedas, pengen yang berkuah atau menu Jepang..."
+              placeholder="Contoh: Lagi hujan, bawa mobil jadi butuh parkir mudah, budget di bawah 50 ribu, pengen yang berkuah atau menu Jepang..."
               className="mt-1.5 w-full rounded-2xl border border-[#E9DDD2] bg-[#FFFDFB] p-3.5 text-[#2D2421] placeholder:text-[#A3928A] focus:border-[#C46555] focus:bg-white focus:outline-none"
             />
           </div>
@@ -397,7 +616,7 @@ export function QuickCheckIn({
                 className="flex items-center gap-1.5 text-xs font-semibold text-[#4B3E39]"
               >
                 <MapPin className="h-3.5 w-3.5 text-[#587D64]" aria-hidden="true" />
-                Area / Kota untuk Google Maps (Opsional)
+                Area / Kota untuk Cek Tempat &amp; Maps (Opsional)
               </label>
               <button
                 type="button"
@@ -417,7 +636,7 @@ export function QuickCheckIn({
                 maxLength={100}
                 value={locationText}
                 onChange={(e) => setLocationText(e.target.value)}
-                placeholder="Misal: Tebet, BSD, Depok, Bandung..."
+                placeholder="Misal: Tebet, BSD, Senopati, Depok, Bandung..."
                 className="min-h-[46px] w-full rounded-xl border border-[#E5D7C9] bg-white pl-3.5 pr-10 text-[#2D2421] placeholder:text-[#A3928A] focus:border-[#C46555] focus:outline-none"
               />
               {locationText && (
@@ -432,14 +651,18 @@ export function QuickCheckIn({
               )}
             </div>
 
+            <p className="text-[11px] text-[#7A6A64]">
+              Tip: Isi nama area agar AI bisa bantu carikan nama restoran spesifik, kisaran harga, &amp; info parkir mobil.
+            </p>
+
             {geoStatus === "ready" && coordinates && (
               <p className="text-[11px] text-[#466B52]">
-                ✓ Lokasi perangkat aktif ({coordinates.lat}, {coordinates.lng}). Google Maps akan otomatis mencari tempat terdekat darimu.
+                ✓ Lokasi perangkat aktif ({coordinates.lat}, {coordinates.lng}).
               </p>
             )}
             {geoStatus === "denied" && (
               <p className="text-[11px] text-[#8A6257]">
-                Izin lokasi tidak aktif — tidak masalah, kamu bisa ketik nama area manual di atas atau langsung cari &ldquo;terdekat&rdquo;.
+                Izin lokasi tidak aktif — tidak masalah, ketik nama area manual di atas atau langsung cari &ldquo;terdekat&rdquo;.
               </p>
             )}
             {geoStatus === "unsupported" && (

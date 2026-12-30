@@ -1,31 +1,98 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ChevronDown, Leaf, Sparkles, UtensilsCrossed, Wind } from "lucide-react";
-import { PHASE_GUIDES } from "@/lib/constants";
+import { GENERAL_NUTRITION_GUIDES, PHASE_GUIDES } from "@/lib/constants";
+import { PREFS_UPDATED_EVENT, getPreferences } from "@/lib/storage";
+import type { ProfileMode } from "@/types/nourish";
 import { MedicalDisclaimer } from "./MedicalDisclaimer";
 
 export function PhaseGuideView() {
-  const [openId, setOpenId] = useState<string>("menstruasi");
+  const [profileMode, setProfileMode] = useState<ProfileMode>("general");
+  const [cycleSubTab, setCycleSubTab] = useState<"siklus" | "harian">("siklus");
+  const [openId, setOpenId] = useState<string>("aktivitas_padat");
+
+  useEffect(() => {
+    const syncMode = () => {
+      const saved = getPreferences().profileMode;
+      const effective: ProfileMode = saved === "cycle" ? "cycle" : "general";
+      setProfileMode(effective);
+      setOpenId(effective === "cycle" ? "menstruasi" : "aktivitas_padat");
+    };
+    syncMode();
+    window.addEventListener(PREFS_UPDATED_EVENT, syncMode);
+    return () => {
+      window.removeEventListener(PREFS_UPDATED_EVENT, syncMode);
+    };
+  }, []);
+
+  const showCycleGuides = profileMode === "cycle" && cycleSubTab === "siklus";
+  const guides = showCycleGuides ? PHASE_GUIDES : GENERAL_NUTRITION_GUIDES;
+
+  const handleSubTabChange = (tab: "siklus" | "harian") => {
+    setCycleSubTab(tab);
+    setOpenId(tab === "siklus" ? "menstruasi" : "aktivitas_padat");
+  };
 
   return (
     <div className="space-y-5 animate-fade-slide">
       <div>
         <span className="inline-flex items-center gap-1.5 rounded-full border border-[#D8E7DC] bg-[#EDF5EF] px-3 py-1 text-xs font-semibold text-[#466B52]">
           <Leaf className="h-3.5 w-3.5" aria-hidden="true" />
-          Panduan Nutrisi Siklus
+          {showCycleGuides ? "Panduan Nutrisi Siklus" : "Panduan Nutrisi Harian"}
         </span>
         <h1 className="mt-2.5 font-serif text-2xl font-semibold text-[#2D2421]">
-          Kenali Kebutuhan Tubuh di Setiap Fase
+          {showCycleGuides
+            ? "Kenali Kebutuhan Tubuh di Setiap Fase"
+            : "Kenali Asupan Tepat untuk Setiap Situasi"}
         </h1>
         <p className="mt-1.5 text-sm leading-relaxed text-[#6E5D57]">
-          Setiap fase siklus menstruasi membawa ritme hormon dan selera makan yang berbeda. Gunakan panduan ringkas ini sebagai inspirasi harian yang fleksibel.
+          {showCycleGuides
+            ? "Setiap fase siklus menstruasi membawa ritme hormon dan selera makan yang berbeda. Gunakan panduan ringkas ini sebagai inspirasi harian yang fleksibel."
+            : "Jadwal kerja padat, kurang fit, habis olahraga, atau butuh comfort food — setiap kondisi tubuh punya kebutuhan makan berbeda. Gunakan panduan singkat ini sebagai inspirasi harian."}
         </p>
       </div>
 
+      {/* Di Mode Siklus, user bisa melihat panduan Siklus maupun Panduan Harian Umum.
+          Di Mode Umum, tab siklus disembunyikan penuh sesuai preferensi profil. */}
+      {profileMode === "cycle" && (
+        <div
+          role="tablist"
+          aria-label="Pilih topik panduan"
+          className="grid grid-cols-2 rounded-2xl border border-[#F1E6DC] bg-white p-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={cycleSubTab === "siklus"}
+            onClick={() => handleSubTabChange("siklus")}
+            className={`min-h-[42px] rounded-xl text-xs font-semibold transition ${
+              cycleSubTab === "siklus"
+                ? "bg-[#FDF0EC] text-[#B45344]"
+                : "text-[#6E5D57] hover:text-[#2D2421]"
+            }`}
+          >
+            Fase Siklus
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={cycleSubTab === "harian"}
+            onClick={() => handleSubTabChange("harian")}
+            className={`min-h-[42px] rounded-xl text-xs font-semibold transition ${
+              cycleSubTab === "harian"
+                ? "bg-[#EDF5EF] text-[#3F634A]"
+                : "text-[#6E5D57] hover:text-[#2D2421]"
+            }`}
+          >
+            Situasi Harian
+          </button>
+        </div>
+      )}
+
       <div className="space-y-3">
-        {PHASE_GUIDES.map((guide) => {
+        {guides.map((guide) => {
           const isOpen = openId === guide.id;
           return (
             <section
@@ -46,7 +113,7 @@ export function PhaseGuideView() {
                     <span
                       className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${guide.badgeClass}`}
                     >
-                      {guide.dayRange}
+                      {guide.subtitleBadge}
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-[#6E5D57]">{guide.tagline}</p>
@@ -123,7 +190,7 @@ export function PhaseGuideView() {
           Bingung mau makan apa sekarang?
         </p>
         <p className="mt-1 text-xs text-[#6E5D57]">
-          Lakukan check-in 30 detik untuk dapat 3 ide menu yang paling cocok dengan kondisimu saat ini.
+          Lakukan check-in 30 detik untuk dapat 3 ide menu pas, lengkap dengan kisaran harga &amp; info parkir mobil.
         </p>
         <Link
           href="/"

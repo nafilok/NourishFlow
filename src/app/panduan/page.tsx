@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import { PhaseGuideView } from "@/components/PhaseGuideView";
 
 export const metadata: Metadata = {
-  title: "Panduan Siklus",
+  title: "Panduan Nutrisi",
   description:
-    "Ringkasan edukatif singkat mengenai fokus nutrisi di setiap fase siklus menstruasi.",
+    "Ringkasan edukatif singkat mengenai fokus nutrisi harian untuk berbagai situasi tubuh dan aktivitas.",
 };
 
 export default function PanduanPage() {

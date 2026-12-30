@@ -1,4 +1,4 @@
-const CACHE_NAME = "nourishflow-v1";
+const CACHE_NAME = "nourishflow-v2";
 const APP_SHELL_URLS = [
   "/",
   "/riwayat",

@@ -27,11 +27,11 @@ export const viewport: Viewport = {
 
 export const metadata: Metadata = {
   title: {
-    default: "NourishFlow — Pilih Makanan Nyaman Sesuai Siklusmu",
+    default: "NourishFlow — Rekomendasi Makanan Adaptif untuk Semua",
     template: "%s · NourishFlow",
   },
   description:
-    "Pendamping harian berbahasa Indonesia untuk membantu perempuan memilih makanan yang nyaman sesuai fase siklus menstruasi, mood, dan gejala fisik.",
+    "Aplikasi pendamping harian universal gender berbahasa Indonesia untuk membantu memilih makanan yang pas sesuai kondisi tubuh, mood, gejala custom, riwayat makan, kisaran harga, dan info parkir mobil.",
   applicationName: "NourishFlow",
   manifest: "/manifest.json",
   appleWebApp: {
